@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>남은 생활비</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#1f5eff">
+<meta name="claude:search" content="채팅하듯 지출을 적으면 남은 생활비를 그래프와 분류별 합계로 보여주는 가계부입니다. N빵과 정산 받은 돈도 반영합니다. 파란 잔액 화면 아래에 입력창이 있습니다.">
+<style>
+:root{box-sizing:border-box;color-scheme:light;--bg:#eef2f6;--card:#fff;--ink:#17222e;--sub:#647283;--main:#1f5eff;--bad:#d92d4a;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#10161e;--card:#1a232e;--ink:#eaf0f7;--sub:#93a2b5;--main:#6e96ff;--bad:#ff6b81}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#10161e;--card:#1a232e;--ink:#eaf0f7;--sub:#93a2b5;--main:#6e96ff;--bad:#ff6b81}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:16px 16px 96px;display:grid;gap:12px}
+section{background:var(--card);border-radius:16px;padding:16px}
+nav,.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+button,select,input{font:inherit;color:inherit;background:var(--bg);border:0;border-radius:10px;padding:6px 10px}
+#left{font-size:40px;font-weight:800;color:var(--main);font-variant-numeric:tabular-nums}
+#left.over{color:var(--bad)}
+small{color:var(--sub)}
+svg{width:100%;display:block;margin-top:10px}
+.bar{height:8px;border-radius:4px;background:var(--main);margin:2px 0 10px}
+.item{padding:8px 0;border-bottom:1px solid var(--bg)}
+form{position:fixed;left:0;right:0;bottom:0;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));background:var(--card);display:flex;gap:8px}
+#in{flex:1;min-width:0}
+form button{background:var(--main);color:#fff}
+summary{font-weight:700;cursor:pointer}
+#goal label{display:block;margin-top:10px}
+#goal input,#goal textarea{display:block;width:100%;font:inherit;color:inherit;background:var(--bg);border:0;border-radius:10px;padding:8px 10px}
+#goal button{margin:10px 6px 0 0}
+#plan{margin-top:10px;white-space:pre-line}
+</style>
+</head>
+<body>
+<main>
+<nav><button id="prev" aria-label="이전 달">‹</button><b id="mon"></b><button id="next" aria-label="다음 달">›</button></nav>
+<section><details id="goal"><summary>내 저축 목표</summary>
+<label>몇 년 안에<input id="gy" type="number" min="0" step="any" inputmode="decimal" placeholder="3"></label>
+<label>모으고 싶은 돈 (만원)<input id="gt" type="number" min="0" inputmode="numeric" placeholder="3000"></label>
+<label>지금까지 모은 돈 (만원)<input id="gh" type="number" min="0" inputmode="numeric" placeholder="0"></label>
+<label>실수령 월급 (만원)<input id="gp" type="number" min="0" inputmode="numeric" placeholder="250"></label>
+<label>매달 저축 (한 줄에 하나, 만원)<textarea id="gs" rows="3" placeholder="적금 50&#10;청약 10&#10;투자 20"></textarea></label>
+<label>매달 고정지출 (한 줄에 하나, 만원)<textarea id="gf" rows="3" placeholder="월세 50&#10;통신 6"></textarea></label>
+<button id="gsave">목표 저장</button><button id="guse" hidden></button>
+</details><div id="plan" aria-live="polite"></div></section>
+<section><small>남은 생활비</small><div id="left"></div><small id="info"></small><div id="chart" role="img" style="display:flex;height:40px;margin-top:12px;border-radius:12px;overflow:hidden;background:var(--bg)"></div><div class="row"><small id="spent"></small><small id="rest"></small></div></section>
+<section id="cats"></section>
+<section id="list"></section>
+<section><small id="msg" aria-live="polite">예: 12/27 점심 5,800<br>N빵: 저녁 52,000 /4 (내 몫만 기록)<br>돌려받은 돈: 정산 39,000<br>예산 변경: 예산 100만</small></section>
+</main>
+<form id="f"><input id="in" placeholder="12/27 점심 5,800" autocomplete="off" aria-label="지출 입력"><button>기록</button></form>
+<script>
+const C={식비:'식비 점심 저녁 아침 밥 식사 커피 카페 치킨 피자 배달 편의점 간식 술 맥주 마라 국밥 김밥 빵 스벅 버거',쇼핑:'옷 신발 쇼핑 올리브영 쿠팡 무신사 화장품 가방 다이소',교통:'버스 지하철 택시 교통 기차 ktx 주유',생활:'생활 용품 휴지 세제 샴푸 치약 통신 월세 관리비 병원 약 미용 세탁 구독 넷플',놀기:'영화 노래방 pc 게임 여행 공연 술집'};
+const $=id=>document.getElementById(id),won=n=>n.toLocaleString('ko-KR')+'원';
+let d={budget:1000000,items:[]};
+try{d=JSON.parse(localStorage.getItem('money'))||d}catch(e){}
+const per=(y,m,d)=>{const t=new Date(y,m-1-(d<21?1:0));return[t.getFullYear(),t.getMonth()+1]};
+const now=new Date(),P=per(now.getFullYear(),now.getMonth()+1,now.getDate());let [y,m]=P;
+const save=()=>{try{localStorage.setItem('money',JSON.stringify(d))}catch(e){$('msg').textContent='저장이 안 돼요. 창을 닫으면 기록이 사라져요.'}};
+const num=(s,u)=>Math.round(parseFloat(s.replace(/,/g,''))*(u==='만'?10000:u==='천'?1000:1));
+function el(tag,text,parent){const e=document.createElement(tag);e.textContent=text;parent.append(e);return e}
+$('f').onsubmit=ev=>{
+ev.preventDefault();let t=$('in').value.trim();if(!t)return;
+let yy=now.getFullYear(),mm=now.getMonth()+1,dd=now.getDate(),n=1;
+const dm=t.match(/^(\d{1,2})[\/.](\d{1,2})(?=\s)/);
+if(dm){mm=+dm[1];dd=+dm[2];if(mm>now.getMonth()+2)yy--;t=t.slice(dm[0].length)}
+const test=new Date(yy,mm-1,dd),done=[];let bad=test.getMonth()!==mm-1;
+for(let part of t.split(/\s*\/(?!\s*\d{1,2}\s*(?:\/|,(?!\d{3})|$))\s*|,(?!\d{3})/)){
+part=part.trim();if(!part)continue;n=1;
+const sp=part.match(/\/\s*(\d+)\s*$/);if(sp){n=+sp[1];part=part.slice(0,sp.index)}
+const a=part.match(/(\d[\d,]*(?:\.\d+)?)\s*(만|천)?\s*원?\s*$/);
+if(!a||!n){bad=true;break}
+done.push({v:num(a[1],a[2]),name:part.slice(0,a.index).trim()||'지출',n})}
+if(bad||!done.length){$('msg').textContent='못 알아들었어요. “식비 5,000 / 생활용품 2,000”처럼 항목마다 금액을 적어주세요.';$('msg').scrollIntoView();return}
+for(const {v,name,n} of done){
+if(name==='예산'){d.budget=v}
+else{const back=/정산|받음|환급/.test(name);
+let c='기타';for(const k in C)if(C[k].split(' ').some(w=>name.toLowerCase().includes(w)))c=k;
+d.items.push({y:yy,m:mm,d:dd,name,v:Math.round(v/n)*(back?-1:1),c:back?'정산':c});[y,m]=per(yy,mm,dd)}}
+$('msg').textContent='ㅇㅋ '+done.length+'건 기록했어요';$('in').value='';save();draw();scrollTo(0,0)};
+function draw(){
+const L=d.items.filter(i=>{const p=per(i.y,i.m,i.d);return p[0]===y&&p[1]===m}).sort((a,b)=>new Date(a.y,a.m-1,a.d)-new Date(b.y,b.m-1,b.d));
+const used=L.reduce((s,i)=>s+i.v,0),left=d.budget-used,days=new Date(y,m,0).getDate();
+const cur=y===P[0]&&m===P[1];
+const rest=Math.round((new Date(y,m,20)-new Date(now.getFullYear(),now.getMonth(),now.getDate()))/864e5)+1;
+$('mon').textContent=y+'년 '+m+'/21 ~ '+(m%12+1)+'/20';
+$('left').textContent=won(left);$('left').className=left<0?'over':'';
+$('info').textContent=won(d.budget)+' 중 '+won(used)+' 사용'+(cur&&left>0?', 하루 '+won(Math.floor(left/rest))+'씩 쓸 수 있어요':'');
+const color={식비:'#ff8a3d',쇼핑:'#e0559a',교통:'#17a673',생활:'#7b61ff',놀기:'#e8b400',기타:'#8793a3'};
+const pos={};L.filter(i=>i.v>0).forEach(i=>pos[i.c]=(pos[i.c]||0)+i.v);
+const all=Object.values(pos).reduce((a,b)=>a+b,0),scale=Math.max(d.budget,used,1),bars=$('chart');
+bars.textContent='';
+Object.entries(pos).sort((a,b)=>b[1]-a[1]).forEach(([k,v])=>{const s=el('div','',bars);s.style.width=v/all*Math.max(used,0)/scale*100+'%';s.style.background=color[k]||color.기타;s.title=k+' '+won(v)});
+const pct=d.budget>0?Math.round(used/d.budget*100):0;
+$('spent').textContent=pct+'% 썼어요';$('rest').textContent=left<0?won(-left)+' 초과':(100-pct)+'% 남음';
+bars.setAttribute('aria-label','예산의 '+pct+'% 사용');
+const box=$('cats');box.textContent='';el('b','어디에 썼지?',box);
+const sum={};L.filter(i=>i.v>0).forEach(i=>sum[i.c]=(sum[i.c]||0)+i.v);
+const max=Math.max(...Object.values(sum));
+Object.entries(sum).sort((a,b)=>b[1]-a[1]).forEach(([k,v])=>{const row=el('div','',box);row.className='row';el('span',k,row);el('span',won(v),row);const bar=el('div','',box);bar.className='bar';bar.style.width=v/max*100+'%';bar.style.background=color[k]||color.기타});
+const list=$('list');list.textContent='';el('b',L.length?'기록':'아직 기록이 없어요. 아래에 첫 지출을 적어보세요.',list);
+[...L].reverse().forEach(i=>{const row=el('div','',list);row.className='row item';
+el('span',i.m+'/'+i.d+' '+i.name,row).style.flex=1;el('span',(i.v<0?'+':'')+won(Math.abs(i.v)),row);
+const s=el('select','',row);s.setAttribute('aria-label','분류');[...Object.keys(C),'기타','정산'].forEach(k=>el('option',k,s));s.value=i.c;s.onchange=()=>{i.c=s.value;save();draw()};
+const x=el('button','×',row);x.setAttribute('aria-label','삭제');x.onclick=()=>{d.items.splice(d.items.indexOf(i),1);save();draw()}})}
+const move=k=>{const t=new Date(y,m-1+k);y=t.getFullYear();m=t.getMonth()+1;draw()};
+$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);
+draw();
+const F=['gy','gt','gh','gp','gs','gf'];
+const total=s=>(s||'').split('\n').reduce((a,l)=>{const x=l.replace(/,/g,'').match(/(\d+(?:\.\d+)?)\s*(?:만\s*원?)?\s*$/);return a+(x?+x[1]:0)},0);
+const man=v=>(Math.round(v*10)/10).toLocaleString('ko-KR')+'만원';
+function plan(){
+const g=d.goal,p=$('plan');p.textContent='';$('guse').hidden=true;
+if(!g||!(+g.gy>0)||!(+g.gt>0)){p.textContent='몇 년 안에 얼마를 모을지 적어주세요.';return}
+const need=Math.max(g.gt-g.gh,0)/Math.max(Math.round(g.gy*12),1),sv=total(g.gs),fx=total(g.gf),free=g.gp-sv-fx;
+let t=g.gy+'년 안에 '+man(+g.gt)+' 모으기 (현재 '+Math.min(Math.floor(g.gh/g.gt*100),100)+'%)\n매달 필요한 저축: '+man(need)+'\n지금 저축: '+man(sv)+', '+(sv>=need?'목표대로 가고 있어요':man(need-sv)+' 부족해요');
+if(sv>0&&g.gt-g.gh>0)t+='\n지금 속도면 '+Math.ceil((g.gt-g.gh)/sv)+'개월 걸려요';
+if(+g.gp>0){t+='\n월급에서 저축·고정지출을 빼면: '+man(free);
+const live=Math.floor(g.gp-fx-Math.max(need,sv));
+if(live>0){$('guse').hidden=false;$('guse').textContent='생활비를 '+man(live)+'으로 정하기';$('guse').onclick=()=>{d.budget=live*10000;save();draw()}}
+else t+='\n이 목표는 지금 월급으로는 빠듯해요. 기간이나 금액을 조정해 보세요.'}
+p.textContent=t}
+F.forEach(k=>$(k).value=(d.goal||{})[k]||'');
+$('goal').open=!d.goal;
+$('gsave').onclick=()=>{d.goal={};F.forEach(k=>d.goal[k]=$(k).value);save();plan();if(+d.goal.gy>0&&+d.goal.gt>0)$('goal').open=false};
+plan();
+</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script>
+</body>
+</html>
